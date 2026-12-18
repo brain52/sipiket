@@ -1,0 +1,12 @@
+<IfModule mod_authz_core.c>
+    <FilesMatch "^(\.env.*|\.git.*|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml|artisan|.*\.(zip|sql|sqlite|log|lnk))$">
+        Require all denied
+    </FilesMatch>
+</IfModule>
+<IfModule !mod_authz_core.c>
+    <FilesMatch "^(\.env.*|\.git.*|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml|artisan|.*\.(zip|sql|sqlite|log|lnk))$">
+        Order allow,deny
+        Deny from all
+    </FilesMatch>
+</IfModule>
+Options -Indexes

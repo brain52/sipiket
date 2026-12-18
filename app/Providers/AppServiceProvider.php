@@ -2,10 +2,13 @@
 
 namespace App\Providers;
 
-use Illuminate\Support\ServiceProvider;
-use Illuminate\Pagination\Paginator; // TAMBAHKAN BARIS INI
+use App\Models\ClassRoom;
+use App\Models\Setting;
 use Illuminate\Auth\Notifications\ResetPassword;
 use Illuminate\Notifications\Messages\MailMessage;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\View;
+use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -16,9 +19,34 @@ class AppServiceProvider extends ServiceProvider
 
     public function boot(): void
     {
+        Paginator::useBootstrapFive();
 
-    Paginator::useBootstrapFive();
-    
+        View::composer('*', function ($view) {
+            $request = request();
+            $setting = $request->attributes->get('_sipiket_setting');
+
+            if (!$setting) {
+                $setting = Setting::current();
+                $request->attributes->set('_sipiket_setting', $setting);
+            }
+
+            $view->with('globalSetting', $setting);
+            $view->with('globalAppName', !empty($setting->app_name) ? $setting->app_name : 'SI PIKET SMK');
+            $view->with('showViolationPoints', (bool) ($setting->show_violation_points ?? false));
+        });
+
+        View::composer('layouts.app', function ($view) {
+            $waliKelasMenu = null;
+            if (auth()->check()) {
+                try {
+                    $waliKelasMenu = ClassRoom::where('user_id', auth()->id())->first(['id', 'name']);
+                } catch (\Throwable $e) {
+                    $waliKelasMenu = null;
+                }
+            }
+            $view->with('waliKelasMenu', $waliKelasMenu);
+        });
+
         ResetPassword::toMailUsing(function (object $notifiable, string $token) {
             return (new MailMessage)
                 ->subject('Reset Password - SI PIKET SMK Candra Naya')

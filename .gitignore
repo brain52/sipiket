@@ -1,4 +1,6 @@
 *.log
+*.zip
+*.lnk
 .DS_Store
 .env
 .env.backup

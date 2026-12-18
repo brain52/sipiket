@@ -2,233 +2,283 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use App\Models\Student;
+use App\Exports\DisciplineDetailExport;
+use App\Exports\DisciplineSummaryExport;
 use App\Models\Absence;
 use App\Models\ClassRoom;
+use App\Models\Lateness;
+use App\Models\Setting;
+use App\Models\Student;
+use App\Models\Violation;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
+use Maatwebsite\Excel\Facades\Excel;
 
 class ReportController extends Controller
 {
+    private function resolveDateRange(Request $request, bool $defaultEndOfMonth = false): array
+    {
+        $startDate = $request->input('start_date');
+        $endDate = $request->input('end_date');
+
+        if (!is_string($startDate) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $startDate)) {
+            $startDate = now()->startOfMonth()->format('Y-m-d');
+        }
+
+        if (!is_string($endDate) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $endDate)) {
+            $endDate = $defaultEndOfMonth
+                ? now()->endOfMonth()->format('Y-m-d')
+                : now()->format('Y-m-d');
+        }
+
+        return [$startDate, $endDate];
+    }
+
+    private function resolvePeriod(Request $request): string
+    {
+        $period = trim((string) $request->input('period', 'aktif'));
+        return $period !== '' ? $period : 'aktif';
+    }
+
+    private function resolvePeriodLabel(string $period): string
+    {
+        $currentYear = Setting::currentAcademicYear();
+
+        return match ($period) {
+            'aktif' => "Tahun Berjalan ({$currentYear})",
+            'arsip' => 'Seluruh Arsip Tahun Lalu',
+            'semua' => 'Semua Tahun Ajaran (Aktif + Arsip)',
+            default => "Tahun Ajaran {$period}",
+        };
+    }
+
+    private function getArchivedAcademicYears(): array
+    {
+        $years = collect()
+            ->merge(Absence::whereNotNull('academic_year')->where('is_archived', true)->distinct()->pluck('academic_year'))
+            ->merge(Lateness::whereNotNull('academic_year')->where('is_archived', true)->distinct()->pluck('academic_year'))
+            ->merge(Violation::whereNotNull('academic_year')->where('is_archived', true)->distinct()->pluck('academic_year'))
+            ->filter(fn ($y) => trim((string) $y) !== '')
+            ->unique()
+            ->sortDesc()
+            ->values()
+            ->all();
+
+        return $years;
+    }
+
+    private function resolveClassLabel(Request $request): string
+    {
+        if ($request->filled('class_id') && $request->class_id !== 'semua') {
+            return ClassRoom::whereKey($request->class_id)->value('name') ?? 'Semua Kelas';
+        }
+
+        return 'Semua Kelas';
+    }
+
+    private function applyPeriodScope($query, string $period)
+    {
+        if ($period === 'aktif') {
+            return $query->where('is_archived', false);
+        }
+
+        if ($period === 'arsip') {
+            return $query->where('is_archived', true);
+        }
+
+        if ($period === 'semua') {
+            return $query;
+        }
+
+        return $query->where('academic_year', $period);
+    }
+
+    private function buildDetailQuery(string $type, string $startDate, string $endDate, mixed $classId, string $period = 'aktif')
+    {
+        $query = match ($type) {
+            'keterlambatan' => Lateness::query(),
+            'pelanggaran' => Violation::query(),
+            default => Absence::query(),
+        };
+
+        $this->applyPeriodScope($query, $period);
+
+        $query->with(['student.classRoom', 'handler'])
+            ->whereBetween('date', [$startDate, $endDate]);
+
+        // Pada tahun berjalan hanya tampilkan siswa aktif; pada arsip/historis sertakan juga siswa yang kini sudah lulus (alumni)
+        if ($period === 'aktif') {
+            $query->whereHas('student', fn ($q) => $q->where('is_alumni', false));
+        }
+
+        if (!empty($classId) && $classId !== 'semua') {
+            $query->whereHas('student', fn ($q) => $q->where('class_id', $classId));
+        }
+
+        return $query->orderBy('date', 'desc')->orderBy('id', 'desc');
+    }
+
+    private function getSummarizedStudents(Request $request, string $startDate, string $endDate, string $period = 'aktif')
+    {
+        $scopeFn = function ($q) use ($startDate, $endDate, $period) {
+            $this->applyPeriodScope($q, $period);
+            $q->whereBetween('date', [$startDate, $endDate]);
+        };
+
+        $query = ($period === 'aktif' ? Student::active() : Student::query())
+            ->with('classRoom:id,name')
+            ->withCount([
+                'latenesses' => $scopeFn,
+                'violations' => $scopeFn,
+                'absences' => $scopeFn,
+                'absences as sakit_count' => fn ($q) => tap($q, $scopeFn)->whereIn('status', ['Sakit', 'sakit']),
+                'absences as izin_count' => fn ($q) => tap($q, $scopeFn)->whereIn('status', ['Izin', 'izin']),
+                'absences as alpa_count' => fn ($q) => tap($q, $scopeFn)->whereIn('status', ['Alpa', 'alpa']),
+            ])
+            ->withSum([
+                'violations as violation_points_sum' => $scopeFn,
+            ], 'points');
+
+        if ($request->filled('class_id') && $request->class_id !== 'semua') {
+            $query->where('class_id', $request->class_id);
+        }
+
+        return $query->get()
+            ->filter(fn ($s) => ($s->latenesses_count + $s->violations_count + $s->absences_count) > 0)
+            ->sortByDesc(fn ($s) => $s->latenesses_count + $s->violations_count + $s->absences_count)
+            ->values();
+    }
+
     public function index(Request $request)
     {
-        // 1. Tangkap semua inputan dari form filter
-        $action = $request->input('action', 'filter'); // Cek tombol apa yang diklik
-        $type = $request->input('type', 'keterlambatan'); // Cek jenis laporan
-        $startDate = $request->input('start_date', now()->startOfMonth()->format('Y-m-d'));
-        $endDate = $request->input('end_date', now()->format('Y-m-d'));
+        $action = $request->input('action', 'filter');
+        $type = in_array($request->input('type'), ['keterlambatan', 'pelanggaran', 'absen'], true)
+            ? $request->input('type')
+            : 'keterlambatan';
+
+        [$startDate, $endDate] = $this->resolveDateRange($request);
         $classId = $request->input('class_id', 'semua');
+        $period = $this->resolvePeriod($request);
 
-        // 2. Jika tombol yang diklik adalah PDF atau EXCEL, lempar ke fungsinya masing-masing
-        if ($action == 'pdf') {
+        if ($action === 'pdf') {
             return $this->print($request);
-        } elseif ($action == 'excel') {
+        } elseif ($action === 'excel') {
             return $this->excel($request);
+        } elseif ($action === 'detail_excel') {
+            return $this->detailExcel($request);
         }
 
-        // 3. Tarik semua data kelas untuk dropdown
-        $classes = \App\Models\ClassRoom::orderBy('level', 'asc')->orderBy('name', 'asc')->get();
+        $classes = ClassRoom::orderByRaw("CASE level WHEN 'X' THEN 1 WHEN 'XI' THEN 2 WHEN 'XII' THEN 3 ELSE 4 END")
+            ->orderBy('name', 'asc')
+            ->get();
 
-        // 4. Siapkan penampung data kosong
-        $latenesses = collect();
-        $violations = collect();
-        $absences = collect();
+        $currentAcademicYear = Setting::currentAcademicYear();
+        $archivedYears = $this->getArchivedAcademicYears();
+        $periodLabel = $this->resolvePeriodLabel($period);
 
-        // 5. Cek Jenis Laporan dan Tarik Data Sesuai Filter
-        if ($type == 'keterlambatan') {
-            $query = \App\Models\Lateness::with(['student.classRoom', 'handler'])
-                ->whereBetween('date', [$startDate, $endDate]);
-            if ($classId != 'semua') {
-                $query->whereHas('student', function ($q) use ($classId) {
-                    $q->where('class_id', $classId);
-                });
-            }
-            $latenesses = $query->orderBy('date', 'desc')->get();
-        } elseif ($type == 'pelanggaran') {
-            $query = \App\Models\Violation::with(['student.classRoom', 'handler'])
-                ->whereBetween('date', [$startDate, $endDate]);
-            if ($classId != 'semua') {
-                $query->whereHas('student', function ($q) use ($classId) {
-                    $q->where('class_id', $classId);
-                });
-            }
-            $violations = $query->orderBy('date', 'desc')->get();
-        } elseif ($type == 'absen') {
-            $query = \App\Models\Absence::with(['student.classRoom', 'handler'])
-                ->whereBetween('date', [$startDate, $endDate]);
-            if ($classId != 'semua') {
-                $query->whereHas('student', function ($q) use ($classId) {
-                    $q->where('class_id', $classId);
-                });
-            }
-            $absences = $query->orderBy('date', 'desc')->get();
+        $latenesses = null;
+        $violations = null;
+        $absences = null;
+
+        if ($type === 'keterlambatan') {
+            $latenesses = $this->buildDetailQuery('keterlambatan', $startDate, $endDate, $classId, $period)->paginate(25)->withQueryString();
+        } elseif ($type === 'pelanggaran') {
+            $violations = $this->buildDetailQuery('pelanggaran', $startDate, $endDate, $classId, $period)->paginate(25)->withQueryString();
+        } else {
+            $absences = $this->buildDetailQuery('absen', $startDate, $endDate, $classId, $period)->paginate(25)->withQueryString();
         }
 
-        // 6. Lempar data ke tampilan Web
-        return view('reports.index', compact('classes', 'latenesses', 'violations', 'absences', 'startDate', 'endDate'));
+        return view('reports.index', compact(
+            'classes',
+            'latenesses',
+            'violations',
+            'absences',
+            'startDate',
+            'endDate',
+            'period',
+            'periodLabel',
+            'currentAcademicYear',
+            'archivedYears'
+        ));
     }
 
     public function print(Request $request)
     {
-        $startDate = $request->start_date ?? now()->startOfMonth()->format('Y-m-d');
-        $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
+        [$startDate, $endDate] = $this->resolveDateRange($request, true);
+        $period = $this->resolvePeriod($request);
+        $periodLabel = $this->resolvePeriodLabel($period);
+        $students = $this->getSummarizedStudents($request, $startDate, $endDate, $period);
 
-        // 1. Siapkan kerangka pencarian (Query) dengan hitungan spesifik
-        $query = Student::withCount([
-            'latenesses' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate]);
-            },
-            'violations' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate]);
-            },
-            'absences' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate]);
-            },
-            // Tambahan Rincian Absen: Sakit, Izin, Alpa
-            'absences as sakit_count' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate])->where('status', 'sakit');
-            },
-            'absences as izin_count' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate])->where('status', 'izin');
-            },
-            'absences as alpa_count' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate])->where('status', 'alpa');
-            }
-        ]);
-
-        // 2. FILTER KELAS: Cek apakah ada request class_id dan bukan "semua"
-        if ($request->has('class_id') && $request->class_id != 'semua') {
-            $query->where('class_id', $request->class_id);
-        }
-
-        // 3. Tarik datanya
-        $students = $query->get();
-
-        $students = $students->sortByDesc(function ($student) {
-            return $student->latenesses_count + $student->violations_count + $student->absences_count;
-        })->values();
-
-        $pdf = \PDF::loadView('reports.pdf', compact('students', 'startDate', 'endDate'));
+        $pdf = Pdf::loadView('reports.pdf', compact('students', 'startDate', 'endDate', 'periodLabel'));
         return $pdf->stream('Laporan-Rekap-Kedisiplinan.pdf');
     }
 
     public function excel(Request $request)
     {
-        $startDate = $request->start_date ?? now()->startOfMonth()->format('Y-m-d');
-        $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
+        [$startDate, $endDate] = $this->resolveDateRange($request, true);
+        $period = $this->resolvePeriod($request);
+        $periodLabel = $this->resolvePeriodLabel($period);
+        $students = $this->getSummarizedStudents($request, $startDate, $endDate, $period);
+        $classLabel = $this->resolveClassLabel($request) . " ({$periodLabel})";
 
-        // 1. Siapkan kerangka pencarian (Query) yang sama dengan PDF
-        $query = Student::withCount([
-            'latenesses' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate]);
-            },
-            'violations' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate]);
-            },
-            'absences' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate]);
-            },
-            'absences as sakit_count' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate])->where('status', 'sakit');
-            },
-            'absences as izin_count' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate])->where('status', 'izin');
-            },
-            'absences as alpa_count' => function ($q) use ($startDate, $endDate) {
-                $q->whereBetween('date', [$startDate, $endDate])->where('status', 'alpa');
-            }
-        ]);
+        $fileName = "Laporan_Rekap_Kedisiplinan_{$startDate}_sd_{$endDate}.xlsx";
 
-        // 2. FILTER KELAS
-        if ($request->has('class_id') && $request->class_id != 'semua') {
-            $query->where('class_id', $request->class_id);
-        }
-
-        // 3. Tarik datanya
-        $students = $query->get();
-
-        $students = $students->sortByDesc(function ($student) {
-            return $student->latenesses_count + $student->violations_count + $student->absences_count;
-        })->values();
-
-        $fileName = 'Laporan_Rekap_' . $startDate . '_sd_' . $endDate . '.csv';
-
-        $headers = array(
-            "Content-type"        => "text/csv",
-            "Content-Disposition" => "attachment; filename=$fileName",
-            "Pragma"              => "no-cache",
-            "Cache-Control"       => "must-revalidate, post-check=0, pre-check=0",
-            "Expires"             => "0"
+        return Excel::download(
+            new DisciplineSummaryExport($students, $startDate, $endDate, $classLabel),
+            $fileName
         );
+    }
 
-        // Tambahkan Sakit, Izin, Alpa di Header Kolom CSV
-        $columns = array('No', 'NIS', 'Nama Siswa', 'Kelas', 'Total Terlambat', 'Total Pelanggaran', 'Sakit', 'Izin', 'Alpa', 'Total Tidak Hadir');
+    public function detailExcel(Request $request)
+    {
+        $type = in_array($request->input('type'), ['keterlambatan', 'pelanggaran', 'absen'], true)
+            ? $request->input('type')
+            : 'keterlambatan';
 
-        $callback = function () use ($students, $columns) {
-            $file = fopen('php://output', 'w');
-            fputcsv($file, $columns, ';');
+        [$startDate, $endDate] = $this->resolveDateRange($request);
+        $classId = $request->input('class_id', 'semua');
+        $period = $this->resolvePeriod($request);
+        $periodLabel = $this->resolvePeriodLabel($period);
+        $classLabel = $this->resolveClassLabel($request) . " ({$periodLabel})";
+        $records = $this->buildDetailQuery($type, $startDate, $endDate, $classId, $period)->get();
 
-            $no = 1;
-            foreach ($students as $student) {
-                if ($student->latenesses_count > 0 || $student->violations_count > 0 || $student->absences_count > 0) {
-                    $row['No']  = $no++;
-                    $row['NIS'] = $student->nis;
-                    $row['Nama Siswa'] = $student->name;
-                    $row['Kelas'] = $student->classRoom ? $student->classRoom->name : '-';
-                    $row['Total Terlambat'] = $student->latenesses_count;
-                    $row['Total Pelanggaran'] = $student->violations_count;
-                    
-                    // Masukkan data rincian ke dalam CSV
-                    $row['Sakit'] = $student->sakit_count ?? 0;
-                    $row['Izin'] = $student->izin_count ?? 0;
-                    $row['Alpa'] = $student->alpa_count ?? 0;
-                    
-                    $row['Total Tidak Hadir'] = $student->absences_count;
-
-                    fputcsv($file, array(
-                        $row['No'], 
-                        $row['NIS'], 
-                        $row['Nama Siswa'], 
-                        $row['Kelas'], 
-                        $row['Total Terlambat'], 
-                        $row['Total Pelanggaran'], 
-                        $row['Sakit'], 
-                        $row['Izin'], 
-                        $row['Alpa'], 
-                        $row['Total Tidak Hadir']
-                    ), ';');
-                }
-            }
-            fclose($file);
+        $typeSlug = match ($type) {
+            'keterlambatan' => 'Keterlambatan',
+            'pelanggaran' => 'Pelanggaran',
+            default => 'Ketidakhadiran',
         };
 
-        return response()->stream($callback, 200, $headers);
+        $fileName = "Laporan_Rincian_{$typeSlug}_{$startDate}_sd_{$endDate}.xlsx";
+
+        return Excel::download(
+            new DisciplineDetailExport($type, $records, $startDate, $endDate, $classLabel),
+            $fileName
+        );
     }
 
     public function exportAbsencePdf(Request $request)
     {
-        $start_date = $request->start_date ?? date('Y-m-01');
-        $end_date = $request->end_date ?? date('Y-m-d');
+        [$start_date, $end_date] = $this->resolveDateRange($request);
+        $period = $this->resolvePeriod($request);
+        $absences = $this->buildDetailQuery('absen', $start_date, $end_date, $request->input('class_id', 'semua'), $period)->get();
 
-        $absences = Absence::with(['student.classRoom', 'handler'])
-            ->whereBetween('date', [$start_date, $end_date])
-            ->get();
-
-        $pdf = \PDF::loadView('reports.absence_pdf', compact('absences', 'start_date', 'end_date'));
+        $pdf = Pdf::loadView('reports.absence_pdf', compact('absences', 'start_date', 'end_date'));
         return $pdf->download('Laporan_Absensi_' . $start_date . '_sd_' . $end_date . '.pdf');
     }
 
     public function exportAbsenceExcel(Request $request)
     {
-        $start_date = $request->start_date ?? date('Y-m-01');
-        $end_date = $request->end_date ?? date('Y-m-d');
+        [$startDate, $endDate] = $this->resolveDateRange($request);
+        $period = $this->resolvePeriod($request);
+        $periodLabel = $this->resolvePeriodLabel($period);
+        $classLabel = $this->resolveClassLabel($request) . " ({$periodLabel})";
+        $absences = $this->buildDetailQuery('absen', $startDate, $endDate, $request->input('class_id', 'semua'), $period)->get();
 
-        $absences = Absence::with(['student.classRoom', 'handler'])
-            ->whereBetween('date', [$start_date, $end_date])
-            ->get();
+        $fileName = "Laporan_Absensi_{$startDate}_sd_{$endDate}.xlsx";
 
-        header("Content-type: application/vnd-ms-excel");
-        header("Content-Disposition: attachment; filename=Laporan_Absensi_" . $start_date . "_sd_" . $end_date . ".xls");
-
-        return view('reports.absence_pdf', compact('absences', 'start_date', 'end_date'));
+        return Excel::download(
+            new DisciplineDetailExport('absen', $absences, $startDate, $endDate, $classLabel),
+            $fileName
+        );
     }
 }

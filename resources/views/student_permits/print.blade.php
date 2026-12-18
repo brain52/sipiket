@@ -26,7 +26,10 @@
 <body onload="window.print()"> <div class="surat-container">
         <div class="header">
             <h3>SURAT IZIN MENINGGALKAN SEKOLAH</h3>
-            <h4>SI PIKET APP</h4>
+            <h4>{{ $globalAppName ?? 'SI PIKET SMK' }}</h4>
+            @if(!empty($globalSetting->school_address))
+                <small>{{ $globalSetting->school_address }}</small>
+            @endif
         </div>
         
         <div class="content">

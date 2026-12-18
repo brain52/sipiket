@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ActivityLog;
+use App\Models\ClassRoom;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -10,7 +12,7 @@ class UserController extends Controller
 {
     public function index()
     {
-        $users = User::latest()->get();
+        $users = User::with('homeroomClass:id,name,user_id')->latest()->get();
         return view('users.index', compact('users'));
     }
 
@@ -28,12 +30,14 @@ class UserController extends Controller
             'role' => 'required|in:admin,piket,guru',
         ]);
 
-        User::create([
-            'name' => $request->name,
-            'email' => $request->email,
+        $user = User::create([
+            'name' => trim($request->name),
+            'email' => strtolower(trim($request->email)),
             'password' => Hash::make($request->password),
             'role' => $request->role,
         ]);
+
+        ActivityLog::record('Tambah Pengguna', "Menambahkan akun pengguna baru {$user->name} ({$user->role}).");
 
         return redirect()->route('users.index')->with('success', 'Akun berhasil ditambahkan!');
     }
@@ -52,9 +56,14 @@ class UserController extends Controller
             'role' => 'required|in:admin,piket,guru',
         ]);
 
+        // Jika sebelumnya guru wali kelas lalu diubah bukan guru, lepaskan jabatan wali kelasnya
+        if ($user->role === 'guru' && $request->role !== 'guru') {
+            ClassRoom::where('user_id', $user->id)->update(['user_id' => null]);
+        }
+
         $user->update([
-            'name' => $request->name,
-            'email' => $request->email,
+            'name' => trim($request->name),
+            'email' => strtolower(trim($request->email)),
             'role' => $request->role,
         ]);
 
@@ -62,16 +71,23 @@ class UserController extends Controller
             $user->update(['password' => Hash::make($request->password)]);
         }
 
+        ActivityLog::record('Edit Pengguna', "Memperbarui akun pengguna {$user->name} ({$user->role}).");
+
         return redirect()->route('users.index')->with('success', 'Akun pengguna berhasil diperbarui!');
     }
 
     public function destroy(User $user)
     {
-        if (auth()->id() == $user->id) {
+        if (auth()->id() === $user->id) {
             return back()->with('error', 'Anda tidak bisa menghapus akun Anda sendiri!');
         }
 
+        $name = $user->name;
+        $role = $user->role;
         $user->delete();
-        return redirect()->route('users.index')->with('success', 'Akun pengguna berhasil dihapus!');
+
+        ActivityLog::record('Hapus Pengguna', "Menghapus akun pengguna {$name} ({$role}). Riwayat pencatatan siswa tetap dipertahankan.");
+
+        return redirect()->route('users.index')->with('success', 'Akun pengguna berhasil dihapus (data riwayat siswa tetap aman)!');
     }
 }

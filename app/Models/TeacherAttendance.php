@@ -9,12 +9,19 @@ class TeacherAttendance extends Model
 {
     use HasFactory;
 
-    // Membuka izin mass assignment
-    protected $guarded = [];
+    protected $fillable = [
+        'user_id',
+        'date',
+        'clock_in',
+        'clock_out',
+        'status',
+        'lateness_reason',
+    ];
 
-    // Relasi untuk mengetahui milik siapa absen ini
     public function user()
     {
-        return $this->belongsTo(User::class, 'user_id');
+        return $this->belongsTo(User::class, 'user_id')->withDefault([
+            'name' => 'Pengguna Nonaktif',
+        ]);
     }
 }

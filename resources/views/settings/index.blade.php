@@ -53,11 +53,40 @@
                         <h6 class="fw-bold text-secondary mb-0"><i class="bi bi-sliders text-secondary me-2"></i> Parameter Konfigurasi</h6>
                     </div>
                     <div class="card-body p-4">
+                        <div class="row">
+                            <div class="col-md-8 mb-3">
+                                <label class="form-label fw-bold small text-secondary">Nama Sekolah / Aplikasi</label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-building"></i></span>
+                                    <input type="text" name="app_name" class="form-control border-start-0 ps-0 bg-light" value="{{ old('app_name', $setting->app_name) }}" required>
+                                </div>
+                            </div>
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label fw-bold small text-secondary">Tahun Ajaran Aktif</label>
+                                <div class="input-group">
+                                    <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-calendar-range"></i></span>
+                                    <input type="text" name="current_academic_year" class="form-control border-start-0 ps-0 bg-light" value="{{ old('current_academic_year', $setting->current_academic_year ?? '2026/2027') }}" placeholder="2026/2027" required>
+                                </div>
+                            </div>
+                        </div>
+
                         <div class="mb-3">
-                            <label class="form-label fw-bold small text-secondary">Nama Aplikasi / Sekolah</label>
-                            <div class="input-group">
-                                <span class="input-group-text bg-light border-end-0 text-muted"><i class="bi bi-building"></i></span>
-                                <input type="text" name="app_name" class="form-control border-start-0 ps-0 bg-light" value="{{ $setting->app_name }}" required>
+                            <label class="form-label fw-bold small text-secondary">Alamat Lengkap Sekolah <span class="fw-normal text-muted">(Ditampilkan di Kop Surat PDF)</span></label>
+                            <input type="text" name="school_address" class="form-control bg-light" value="{{ old('school_address', $setting->school_address ?? '') }}" maxlength="255" placeholder="Contoh: Jl. Jemb. Besi II No.26, Kec. Tambora, DKI Jakarta 11320">
+                        </div>
+
+                        <div class="row">
+                            <div class="col-md-4 mb-3">
+                                <label class="form-label fw-bold small text-secondary">Kota Surat</label>
+                                <input type="text" name="school_city" class="form-control bg-light" value="{{ old('school_city', $setting->school_city ?? 'Jakarta') }}" maxlength="100" placeholder="Jakarta">
+                            </div>
+                            <div class="col-md-5 mb-3">
+                                <label class="form-label fw-bold small text-secondary">Nama Kepsek / Kesiswaan <span class="fw-normal text-muted">(TTD PDF)</span></label>
+                                <input type="text" name="principal_name" class="form-control bg-light" value="{{ old('principal_name', $setting->principal_name ?? '') }}" maxlength="150" placeholder="Opsional (Nama pejabat)">
+                            </div>
+                            <div class="col-md-3 mb-3">
+                                <label class="form-label fw-bold small text-secondary">NIP / NIY</label>
+                                <input type="text" name="principal_nip" class="form-control bg-light" value="{{ old('principal_nip', $setting->principal_nip ?? '') }}" maxlength="50" placeholder="Opsional">
                             </div>
                         </div>
 
@@ -82,12 +111,22 @@
                             </small>
                         </div>
 
-                        <div class="mb-2">
-                            <label class="form-label fw-bold small text-secondary">Radius Maksimal Absen (Meter)</label>
-                            <div class="input-group shadow-sm" style="border-radius: 10px; overflow: hidden;">
-                                <span class="input-group-text bg-white border-end-0 text-primary"><i class="bi bi-broadcast"></i></span>
-                                <input type="number" name="max_radius" id="radius" class="form-control form-control-lg border-start-0 border-end-0" value="{{ $setting->max_radius }}" required>
-                                <span class="input-group-text bg-primary text-white fw-bold border-0 px-4">Meter</span>
+                        <div class="row g-3">
+                            <div class="col-md-7">
+                                <label class="form-label fw-bold small text-secondary">Radius Maksimal Absen (Meter)</label>
+                                <div class="input-group shadow-sm" style="border-radius: 10px; overflow: hidden;">
+                                    <span class="input-group-text bg-white border-end-0 text-primary"><i class="bi bi-broadcast"></i></span>
+                                    <input type="number" name="max_radius" id="radius" class="form-control border-start-0 border-end-0" value="{{ old('max_radius', $setting->max_radius) }}" required>
+                                    <span class="input-group-text bg-primary text-white fw-bold border-0 px-3">Meter</span>
+                                </div>
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label fw-bold small text-secondary">Batas Jam Masuk Guru</label>
+                                <div class="input-group shadow-sm" style="border-radius: 10px; overflow: hidden;">
+                                    <span class="input-group-text bg-white border-end-0 text-danger"><i class="bi bi-alarm-fill"></i></span>
+                                    <input type="time" name="teacher_late_time" class="form-control border-start-0" value="{{ old('teacher_late_time', substr((string) ($setting->teacher_late_time ?? '07:00'), 0, 5)) }}" required>
+                                    <span class="input-group-text bg-light text-secondary fw-bold border-0">WIB</span>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -107,6 +146,63 @@
                 </div>
             </div>
             
+        </div>
+
+        <!-- BAGIAN POIN & AMBANG SANKSI TATA TERTIB -->
+        <div class="row mt-4">
+            <div class="col-12">
+                <div class="card modern-card">
+                    <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+                        <h6 class="fw-bold text-secondary mb-0"><i class="bi bi-shield-exclamation text-danger me-2"></i> Konfigurasi Poin Tata Tertib & Ambang Sanksi (SP1 / SP2 / SP3 / BK)</h6>
+                        <a href="{{ route('violation-categories.index') }}" class="btn btn-sm btn-outline-danger fw-bold rounded-pill px-3">
+                            <i class="bi bi-journal-check me-1"></i> Kelola Master Tata Tertib
+                        </a>
+                    </div>
+                    <div class="card-body p-4">
+                        <div class="form-check form-switch mb-3 p-3 bg-light rounded-3 border ps-5">
+                            <input type="hidden" name="show_violation_points" value="0">
+                            <input class="form-check-input" type="checkbox" role="switch" id="showViolationPointsSwitch" name="show_violation_points" value="1" {{ old('show_violation_points', $setting->show_violation_points ?? false) ? 'checked' : '' }}>
+                            <label class="form-check-label fw-bold text-dark" for="showViolationPointsSwitch">
+                                Tampilkan Poin Pelanggaran & Status Sanksi (SP1 / SP2 / SP3 / BK) di Antarmuka & PDF
+                            </label>
+                            <small class="d-block text-muted mt-1">
+                                Biarkan <strong>Nonaktif</strong> apabila sekolah belum menerapkan bobot poin tata tertib. Saat diaktifkan, akumulasi poin dan lencana peringatan (SP1/SP2/SP3/BK) otomatis muncul di Profil Siswa, Laporan Wali Kelas, dan Rapor PDF.
+                            </small>
+                        </div>
+
+                        <div class="row g-3">
+                            <div class="col-6 col-md-3">
+                                <label class="form-label fw-bold small text-secondary">Ambang Poin SP 1</label>
+                                <div class="input-group">
+                                    <input type="number" name="sp1_threshold" class="form-control bg-light" value="{{ old('sp1_threshold', $setting->sp1_threshold ?? 25) }}" min="1" max="1000" required>
+                                    <span class="input-group-text bg-info text-dark fw-bold">Poin</span>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label class="form-label fw-bold small text-secondary">Ambang Poin SP 2</label>
+                                <div class="input-group">
+                                    <input type="number" name="sp2_threshold" class="form-control bg-light" value="{{ old('sp2_threshold', $setting->sp2_threshold ?? 50) }}" min="1" max="1000" required>
+                                    <span class="input-group-text bg-warning text-dark fw-bold">Poin</span>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label class="form-label fw-bold small text-secondary">Ambang Poin SP 3</label>
+                                <div class="input-group">
+                                    <input type="number" name="sp3_threshold" class="form-control bg-light" value="{{ old('sp3_threshold', $setting->sp3_threshold ?? 75) }}" min="1" max="1000" required>
+                                    <span class="input-group-text bg-danger text-white fw-bold">Poin</span>
+                                </div>
+                            </div>
+                            <div class="col-6 col-md-3">
+                                <label class="form-label fw-bold small text-secondary">Panggilan Ortu / BK</label>
+                                <div class="input-group">
+                                    <input type="number" name="bk_threshold" class="form-control bg-light" value="{{ old('bk_threshold', $setting->bk_threshold ?? 100) }}" min="1" max="1000" required>
+                                    <span class="input-group-text bg-dark text-white fw-bold">Poin</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
         </div>
 
         <!-- BAGIAN BAWAH: Tombol Simpan -->

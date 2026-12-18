@@ -2,45 +2,61 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
-use Ifsnop\Mysqldump as IMysqldump;
+use App\Models\ActivityLog;
 use Carbon\Carbon;
+use Ifsnop\Mysqldump as IMysqldump;
+use Illuminate\Support\Facades\Log;
 
 class BackupController extends Controller
 {
     public function download()
     {
-        // Pastikan hanya Admin yang boleh mendownload database
-        abort_if(auth()->user()->role != 'admin', 403, 'Akses Ditolak!');
+        abort_if(auth()->user()->role !== 'admin', 403, 'Akses Ditolak!');
+
+        $filePath = null;
 
         try {
-            set_time_limit(0);
-            // 1. Siapkan nama file berdasarkan tanggal & jam saat ini
+            set_time_limit(300);
+
+            $connection = config('database.default', 'mysql');
+            $driver = config("database.connections.{$connection}.driver");
+
+            if (!in_array($driver, ['mysql', 'mariadb'], true)) {
+                return redirect()->back()->with('error', 'Fitur backup SQL hanya mendukung database MySQL/MariaDB.');
+            }
+
             $date = Carbon::now()->format('d-m-Y_H-i-s');
             $fileName = 'Backup_SIPIKET_' . $date . '.sql';
             $filePath = storage_path('app/' . $fileName);
 
-            // 2. Ambil pengaturan database dari file .env
-            $dbName = env('DB_DATABASE');
-            $dbUser = env('DB_USERNAME');
-            $dbPass = env('DB_PASSWORD');
-            $dbHost = env('DB_HOST', '127.0.0.1');
+            $dbName = config("database.connections.{$connection}.database");
+            $dbUser = config("database.connections.{$connection}.username");
+            $dbPass = config("database.connections.{$connection}.password");
+            $dbHost = config("database.connections.{$connection}.host", '127.0.0.1');
+            $dbPort = config("database.connections.{$connection}.port", '3306');
 
-            // 3. Lakukan proses backup menggunakan library
-            $dump = new IMysqldump\Mysqldump("mysql:host={$dbHost};dbname={$dbName}", $dbUser, $dbPass);
+            $dumpSettings = [
+                'no-data' => ['sessions', 'password_reset_tokens', 'cache', 'cache_locks'],
+                'add-drop-table' => true,
+            ];
+
+            $dsn = "mysql:host={$dbHost};port={$dbPort};dbname={$dbName}";
+            $dump = new IMysqldump\Mysqldump($dsn, $dbUser, $dbPass, $dumpSettings);
             $dump->start($filePath);
 
-            // 4. Catat aktivitas ini ke Log Aktivitas (Audit Trail)
-            \App\Models\ActivityLog::record(
+            ActivityLog::record(
                 'Backup Database',
                 "Mengunduh file backup database sistem ({$fileName})."
             );
 
-            // 5. Download file-nya, lalu otomatis hapus dari server setelah terkirim agar tidak memenuhi penyimpanan
             return response()->download($filePath)->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            if ($filePath && file_exists($filePath)) {
+                @unlink($filePath);
+            }
+            Log::error('Gagal melakukan backup database: ' . $e->getMessage(), ['exception' => $e]);
 
-        } catch (\Exception $e) {
-            return redirect()->back()->with('error', 'Gagal melakukan backup: ' . $e->getMessage());
+            return redirect()->back()->with('error', 'Gagal melakukan backup database. Silakan periksa log server.');
         }
     }
 }

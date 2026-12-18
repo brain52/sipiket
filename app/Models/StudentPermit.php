@@ -2,24 +2,41 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasAcademicYear;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class StudentPermit extends Model
 {
-    use HasFactory;
+    use HasAcademicYear, HasFactory;
 
-    protected $guarded = []; // Buka gembok keamanan mass assignment
+    protected $fillable = [
+        'student_id',
+        'type',
+        'reason',
+        'leave_time',
+        'return_time',
+        'handler_id',
+        'academic_year',
+        'is_archived',
+    ];
 
-    // Relasi ke Siswa
+    protected function casts(): array
+    {
+        return [
+            'is_archived' => 'boolean',
+        ];
+    }
+
     public function student()
     {
         return $this->belongsTo(Student::class, 'student_id');
     }
 
-    // Relasi ke Guru Piket/Petugas
     public function handler()
     {
-        return $this->belongsTo(User::class, 'handler_id');
+        return $this->belongsTo(User::class, 'handler_id')->withDefault([
+            'name' => 'Petugas Nonaktif / Sistem',
+        ]);
     }
 }

@@ -21,16 +21,25 @@
     </style>
 </head>
 <body>
+    @php
+        $schoolName = $globalAppName ?? 'SMK CANDRA NAYA';
+        $schoolAddr = $globalSetting->school_address ?? 'Jl. Jemb. Besi II No.26, Kec. Tambora, DKI Jakarta 11320';
+        $schoolCity = $globalSetting->school_city ?? 'Jakarta';
+    @endphp
 
     <table class="kop-surat">
         <tr>
             <td style="width: 15%; text-align: center;">
-                <img src="{{ public_path('logo.png') }}" width="70" alt="Logo Sekolah">
+                @if(file_exists(public_path('logo.png')))
+                    <img src="{{ public_path('logo.png') }}" width="70" alt="Logo Sekolah">
+                @endif
             </td>
             <td style="width: 85%; text-align: center;">
                 <h2>SISTEM INFORMASI GURU PIKET</h2>
-                <h2>SMK CANDRA NAYA</h2>
-                <p>Jl. Jemb. Besi II No.26, RT.8/RW.3, Jemb. Besi, Kec. Tambora, DKI Jakarta 11320</p>
+                <h2>{{ $schoolName }}</h2>
+                @if($schoolAddr)
+                    <p>{{ $schoolAddr }}</p>
+                @endif
             </td>
         </tr>
     </table>
@@ -43,22 +52,22 @@
         <tr>
             <td class="label">Nama Siswa</td>
             <td class="titik">:</td>
-            <td class="value"><strong>{{ $lateness->student->name }}</strong></td>
+            <td class="value"><strong>{{ $lateness->student?->name ?? '-' }}</strong></td>
         </tr>
         <tr>
             <td class="label">NIS</td>
             <td class="titik">:</td>
-            <td class="value">{{ $lateness->student->nis }}</td>
+            <td class="value">{{ $lateness->student?->nis ?? '-' }}</td>
         </tr>
         <tr>
             <td class="label">Kelas</td>
             <td class="titik">:</td>
-            <td class="value">{{ $lateness->student->classRoom->name ?? '-' }}</td>
+            <td class="value">{{ $lateness->student?->classRoom?->name ?? '-' }}</td>
         </tr>
         <tr>
             <td class="label">Jam Kedatangan</td>
             <td class="titik">:</td>
-            <td class="value" style="color: red; font-weight: bold;">{{ $lateness->time_in }} WIB</td>
+            <td class="value" style="color: red; font-weight: bold;">{{ substr((string) $lateness->time_in, 0, 5) }} WIB</td>
         </tr>
         <tr>
             <td class="label">Alasan Terlambat</td>
@@ -71,10 +80,10 @@
 
     <div class="ttd-container">
         <div class="ttd-box">
-            <p>Jakarta, {{ \Carbon\Carbon::parse($lateness->date)->locale('id')->translatedFormat('d F Y') }}</p>
+            <p>{{ $schoolCity }}, {{ \Carbon\Carbon::parse($lateness->date)->locale('id')->translatedFormat('d F Y') }}</p>
             <p>Guru Piket,</p>
             <div class="space"></div>
-            <p><strong>{{ $lateness->handler->name }}</strong></p>
+            <p><strong>{{ $lateness->handler?->name ?? 'Petugas Piket' }}</strong></p>
         </div>
         <div style="clear: both;"></div>
     </div>

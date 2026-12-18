@@ -2,183 +2,278 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Student;
-use App\Models\ClassRoom;
-use Illuminate\Http\Request;
-use Barryvdh\DomPDF\Facade\Pdf;
+use App\Exports\StudentsTemplateExport;
 use App\Imports\StudentsImport;
+use App\Models\ActivityLog;
+use App\Models\ClassRoom;
+use App\Models\Setting;
+use App\Models\Student;
+use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Maatwebsite\Excel\Facades\Excel;
+use Maatwebsite\Excel\Validators\ValidationException as ExcelValidationException;
 
 class StudentController extends Controller
 {
     public function index(Request $request)
     {
-        $user = auth()->user();
-        
-        // Mulai membuat query dasar beserta relasi kelasnya
+        $statusFilter = $request->get('status', 'aktif');
+        $classFilter = $request->get('class_id', '');
+
         $query = Student::with('classRoom');
 
-        // 1. FILTER BERDASARKAN JABATAN (ROLE)
-        if ($user->role == 'walikelas') {
-            // Cari kelas yang dipegang oleh wali kelas ini
-            $kelas = ClassRoom::where('user_id', $user->id)->first();
-            
-            if ($kelas) {
-                $query->where('class_id', $kelas->id); // Hanya tampilkan siswa di kelasnya
-            } else {
-                $query->where('id', 0); // Jika dia belum diberi kelas, tampilkan kosong
-            }
+        if ($statusFilter === 'alumni') {
+            $query->alumni();
+        } elseif ($statusFilter !== 'semua') {
+            $statusFilter = 'aktif';
+            $query->active();
         }
-        // Catatan: Jika yang login Admin atau Guru Piket, query tidak difilter (tampil semua)
 
-        // 2. FITUR PENCARIAN (Aman & Tidak Bocor)
-        if ($request->has('search') && $request->search != '') {
-            $search = $request->search;
-            // Harus dibungkus function($q) agar orWhere tidak merusak filter wali kelas di atas
-            $query->where(function($q) use ($search) {
+        if ($classFilter !== '' && $classFilter !== 'semua') {
+            $query->where('class_id', $classFilter);
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
                 $q->where('name', 'like', '%' . $search . '%')
-                  ->orWhere('nis', 'like', '%' . $search . '%');
+                    ->orWhere('nis', 'like', '%' . $search . '%');
             });
         }
 
-        // 3. PENGURUTAN & PAGINATION (Mencegah Ilusi Data Ganda)
-        $students = $query->orderBy('class_id', 'asc')
-                          ->orderBy('name', 'asc')
-                          ->orderBy('id', 'asc') // Kunci rahasia anti data ganda
-                          ->paginate(10);
-        
-        // Mempertahankan teks pencarian di URL saat pindah halaman
-        $students->appends($request->all());
+        $students = $query->orderBy('is_alumni', 'asc')
+            ->orderBy('class_id', 'asc')
+            ->orderBy('name', 'asc')
+            ->orderBy('id', 'asc')
+            ->paginate(10)
+            ->withQueryString();
 
-        return view('students.index', compact('students'));
+        $classRooms = ClassRoom::orderBy('level')->orderBy('name')->get(['id', 'name']);
+
+        return view('students.index', compact('students', 'classRooms', 'statusFilter', 'classFilter'));
     }
 
     public function create()
     {
-        // BODYGUARD: Cek apakah dia Admin?
-        abort_if(auth()->user()->role != 'admin', 403, 'Maaf, Anda tidak memiliki akses untuk menambah data!');
+        abort_if(auth()->user()->role !== 'admin', 403, 'Maaf, Anda tidak memiliki akses untuk menambah data!');
 
-        $classRooms = ClassRoom::all();
+        $classRooms = ClassRoom::orderBy('level')->orderBy('name')->get();
         return view('students.create', compact('classRooms'));
     }
 
     public function store(Request $request)
     {
-        abort_if(auth()->user()->role != 'admin', 403, 'Akses Ditolak!');
+        abort_if(auth()->user()->role !== 'admin', 403, 'Akses Ditolak!');
 
-        $messages = [
+        $request->validate([
+            'nis' => 'required|string|max:20|unique:students,nis',
+            'name' => 'required|string|max:255',
+            'gender' => 'required|in:L,P',
+            'parent_phone' => ['nullable', 'string', 'max:25', 'regex:/^[0-9+\-\s()]{8,25}$/'],
+            'class_room_id' => 'required|exists:classes,id',
+        ], [
             'nis.required' => 'NIS wajib diisi!',
+            'nis.max' => 'NIS maksimal 20 karakter.',
             'nis.unique' => 'Maaf, NIS tersebut sudah terdaftar di sistem kami.',
             'name.required' => 'Nama lengkap tidak boleh kosong!',
             'gender.required' => 'Silakan pilih jenis kelamin terlebih dahulu.',
-            'class_room_id.required' => 'Kelas siswa belum dipilih!'
-        ];
-
-        $request->validate([
-            'nis' => 'required|unique:students,nis',
-            'name' => 'required|string|max:255',
-            'gender' => 'required|in:L,P',
-            'class_room_id' => 'required'
-        ], [], $messages);
-
-        $student = Student::create([
-            'nis' => $request->nis,
-            'name' => $request->name,
-            'gender' => $request->gender,
-            'class_id' => $request->class_room_id,
+            'parent_phone.regex' => 'Format nomor WhatsApp orang tua tidak valid (gunakan angka, minimal 8 digit).',
+            'class_room_id.required' => 'Kelas siswa belum dipilih!',
+            'class_room_id.exists' => 'Kelas yang dipilih tidak valid!',
         ]);
 
-        // KODE BARU: Catat ke Log Aktivitas
-        \App\Models\ActivityLog::record('Tambah Siswa', "Menambahkan siswa baru bernama {$student->name} (NIS: {$student->nis}).");
+        $student = Student::create([
+            'nis' => trim($request->nis),
+            'name' => trim($request->name),
+            'gender' => $request->gender,
+            'parent_phone' => $request->filled('parent_phone') ? trim($request->parent_phone) : null,
+            'class_id' => $request->class_room_id,
+            'is_alumni' => false,
+        ]);
+
+        ActivityLog::record('Tambah Siswa', "Menambahkan siswa baru bernama {$student->name} (NIS: {$student->nis}).");
 
         return redirect()->route('students.index')->with('success', 'Data siswa berhasil ditambahkan!');
     }
 
-    public function show(Student $student)
+    public function show(Request $request, Student $student)
     {
-        // 1. Ambil data kelas dan semua riwayat (Keterlambatan, Pelanggaran, Absensi)
+        $defaultScope = $student->is_alumni ? 'semua' : 'aktif';
+        $historyScope = $request->get('scope', $defaultScope) === 'semua' ? 'semua' : 'aktif';
+
+        $periodConstraint = function ($q) use ($historyScope) {
+            if ($historyScope === 'aktif') {
+                $q->where('is_archived', false);
+            }
+        };
+
         $student->load([
-            'classRoom', 
-            'latenesses.handler', 
-            'violations.handler', 
-            'absences.handler'
+            'classRoom',
+            'latenesses' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with('handler')->latest('date'),
+            'violations' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with(['handler', 'category'])->latest('date'),
+            'absences' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with('handler')->latest('date'),
+            'studentPermits' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with('handler')->latest(),
         ]);
 
-        // 2. Hitung total masing-masing kasus
-        $student->loadCount(['latenesses', 'violations', 'absences']);
+        $student->loadCount([
+            'latenesses' => $periodConstraint,
+            'violations' => $periodConstraint,
+            'absences' => $periodConstraint,
+        ]);
 
-        // 3. Tampilkan ke halaman profil
-        return view('students.show', compact('student'));
+        $totalViolationPoints = (int) $student->violations->sum('points');
+        $sanctionStatus = Setting::evaluateSanction($totalViolationPoints);
+
+        return view('students.show', compact('student', 'historyScope', 'totalViolationPoints', 'sanctionStatus'));
     }
 
     public function edit(Student $student)
     {
-        abort_if(auth()->user()->role != 'admin', 403, 'Maaf, Anda tidak memiliki akses untuk mengedit data!');
+        abort_if(auth()->user()->role !== 'admin', 403, 'Maaf, Anda tidak memiliki akses untuk mengedit data!');
 
-        $classRooms = ClassRoom::all();
+        $classRooms = ClassRoom::orderBy('level')->orderBy('name')->get();
         return view('students.edit', compact('student', 'classRooms'));
     }
 
     public function update(Request $request, Student $student)
     {
-        abort_if(auth()->user()->role != 'admin', 403, 'Akses Ditolak!');
+        abort_if(auth()->user()->role !== 'admin', 403, 'Akses Ditolak!');
 
-        $messages = [
+        $request->validate([
+            'nis' => 'required|string|max:20|unique:students,nis,' . $student->id,
+            'name' => 'required|string|max:255',
+            'gender' => 'required|in:L,P',
+            'parent_phone' => ['nullable', 'string', 'max:25', 'regex:/^[0-9+\-\s()]{8,25}$/'],
+            'class_room_id' => 'required|exists:classes,id',
+            'is_alumni' => 'nullable|boolean',
+        ], [
             'nis.required' => 'NIS wajib diisi!',
+            'nis.max' => 'NIS maksimal 20 karakter.',
             'nis.unique' => 'Maaf, NIS tersebut sudah dipakai oleh siswa lain.',
             'name.required' => 'Nama lengkap tidak boleh kosong!',
             'gender.required' => 'Silakan pilih jenis kelamin terlebih dahulu.',
-            'class_room_id.required' => 'Kelas siswa belum dipilih!'
-        ];
-
-        $request->validate([
-            'nis' => 'required|unique:students,nis,' . $student->id,
-            'name' => 'required|string|max:255',
-            'gender' => 'required|in:L,P',
-            'class_room_id' => 'required'
-        ], [], $messages);
+            'parent_phone.regex' => 'Format nomor WhatsApp orang tua tidak valid (gunakan angka, minimal 8 digit).',
+            'class_room_id.required' => 'Kelas siswa belum dipilih!',
+            'class_room_id.exists' => 'Kelas yang dipilih tidak valid!',
+        ]);
 
         $student->update([
-            'nis' => $request->nis,
-            'name' => $request->name,
+            'nis' => trim($request->nis),
+            'name' => trim($request->name),
             'gender' => $request->gender,
+            'parent_phone' => $request->filled('parent_phone') ? trim($request->parent_phone) : null,
             'class_id' => $request->class_room_id,
+            'is_alumni' => $request->boolean('is_alumni', $student->is_alumni),
         ]);
+
+        ActivityLog::record('Edit Siswa', "Memperbarui data siswa {$student->name} (NIS: {$student->nis}).");
 
         return redirect()->route('students.index')->with('success', 'Data siswa berhasil diperbarui!');
     }
 
     public function destroy(Student $student)
     {
-        abort_if(auth()->user()->role != 'admin', 403, 'Akses Ditolak! Anda tidak bisa menghapus data.');
+        abort_if(auth()->user()->role !== 'admin', 403, 'Akses Ditolak! Anda tidak bisa menghapus data.');
 
+        $name = $student->name;
+        $nis = $student->nis;
         $student->delete();
+
+        ActivityLog::record('Hapus Siswa', "Menghapus data siswa {$name} (NIS: {$nis}).");
+
         return redirect()->route('students.index')->with('success', 'Data siswa berhasil dihapus!');
     }
-    public function exportPdf($id)
+
+    public function exportPdf(Request $request, $id)
     {
-        // 1. Cari data siswa beserta relasi riwayatnya
-        $student = \App\Models\Student::with(['latenesses', 'absences', 'violations', 'studentPermits', 'classRoom'])->findOrFail($id);
+        $student = Student::findOrFail($id);
+        $defaultScope = $student->is_alumni ? 'semua' : 'aktif';
+        $historyScope = $request->get('scope', $defaultScope) === 'semua' ? 'semua' : 'aktif';
 
-        // 2. Load tampilan ke dalam PDF (kita akan buat view-nya di langkah selanjutnya jika Anda mau)
-        // Sementara kita pakai cara instan agar bisa langsung di-download
-        $pdf = Pdf::loadView('students.pdf', compact('student'));
+        $student->load([
+            'classRoom',
+            'latenesses' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with('handler')->latest('date'),
+            'absences' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with('handler')->latest('date'),
+            'violations' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with(['handler', 'category'])->latest('date'),
+            'studentPermits' => fn ($q) => $q->when($historyScope === 'aktif', fn ($sq) => $sq->where('is_archived', false))->with('handler')->latest(),
+        ]);
 
-        // 3. Download/Tampilkan file PDF dengan nama rapi
-        return $pdf->stream('Profil_Kedisiplinan_' . str_replace(' ', '_', $student->name) . '.pdf');
+        $totalViolationPoints = (int) $student->violations->sum('points');
+        $sanctionStatus = Setting::evaluateSanction($totalViolationPoints);
+
+        $pdf = Pdf::loadView('students.pdf', compact('student', 'historyScope', 'totalViolationPoints', 'sanctionStatus'));
+
+        return $pdf->stream('Profil_Kedisiplinan_' . preg_replace('/[^A-Za-z0-9_-]/', '_', $student->name) . '.pdf');
     }
+
+    public function printCards(Request $request)
+    {
+        $query = Student::active()->with('classRoom:id,name,major');
+
+        if ($request->filled('student_id')) {
+            $query->whereKey($request->student_id);
+        } else {
+            if ($request->filled('class_id') && $request->class_id !== 'semua') {
+                $query->where('class_id', $request->class_id);
+            }
+            if ($request->filled('search')) {
+                $search = trim((string) $request->search);
+                $query->where(function ($q) use ($search) {
+                    $q->where('name', 'like', '%' . $search . '%')
+                        ->orWhere('nis', 'like', '%' . $search . '%');
+                });
+            }
+        }
+
+        $students = $query->orderBy('class_id', 'asc')->orderBy('name', 'asc')->get();
+        $classRooms = ClassRoom::orderByRaw("CASE level WHEN 'X' THEN 1 WHEN 'XI' THEN 2 WHEN 'XII' THEN 3 ELSE 4 END")
+            ->orderBy('name', 'asc')
+            ->get(['id', 'name', 'major']);
+
+        return view('students.cards', compact('students', 'classRooms'));
+    }
+
+    public function downloadTemplate()
+    {
+        abort_if(auth()->user()->role !== 'admin', 403, 'Akses Ditolak!');
+
+        return Excel::download(new StudentsTemplateExport(), 'Template_Import_Siswa_SiPiket.xlsx');
+    }
+
     public function import(Request $request)
     {
-        // Validasi file
+        abort_if(auth()->user()->role !== 'admin', 403, 'Akses Ditolak!');
+
         $request->validate([
             'file' => 'required|mimes:xlsx,xls,csv|max:2048',
+        ], [
+            'file.required' => 'Silakan pilih file Excel terlebih dahulu.',
+            'file.mimes' => 'Format file harus berupa .xlsx, .xls, atau .csv.',
+            'file.max' => 'Ukuran file maksimal 2 MB.',
         ]);
 
         try {
-            Excel::import(new StudentsImport, $request->file('file'));
+            DB::transaction(function () use ($request) {
+                Excel::import(new StudentsImport, $request->file('file'));
+            });
+
+            ActivityLog::record('Import Siswa', 'Mengimport data siswa secara massal melalui file Excel.');
+
             return redirect()->route('students.index')->with('success', 'Data siswa berhasil diimport secara massal!');
-        } catch (\Exception $e) {
-            return redirect()->route('students.index')->with('error', 'Gagal mengimport data! Pastikan format file Excel sudah benar.');
+        } catch (ExcelValidationException $e) {
+            $failures = $e->failures();
+            $errorMessages = [];
+            foreach (array_slice($failures, 0, 5) as $failure) {
+                $errorMessages[] = 'Baris ' . $failure->row() . ': ' . implode(', ', $failure->errors());
+            }
+
+            return redirect()->route('students.index')->with('error', 'Gagal import Excel: ' . implode(' | ', $errorMessages));
+        } catch (\Throwable $e) {
+            Log::error('Gagal import Excel siswa: ' . $e->getMessage(), ['exception' => $e]);
+
+            return redirect()->route('students.index')->with('error', 'Gagal mengimport data! Silakan unduh Template Excel resmi dan pastikan header kolom adalah: nis, nama, nama_kelas, gender.');
         }
     }
 }

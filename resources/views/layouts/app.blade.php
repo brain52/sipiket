@@ -4,13 +4,12 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SI PIKET SMK</title>
+    <meta name="csrf-token" content="{{ csrf_token() }}">
+    <title>{{ $globalAppName ?? 'SI PIKET SMK' }}</title>
 
     <!-- CSS & Framework -->
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
-
-    <!-- === TAMBAHAN BOOTSTRAP ICONS (ENTERPRISE LOOK) === -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
 
     <!-- Pemuatan Script Awal -->
@@ -25,7 +24,6 @@
     <link rel="apple-touch-icon" href="{{ asset('icons/icon-192x192.png') }}">
 
     <style>
-        /* === SIDEBAR UMUM === */
         #sidebar-wrapper {
             min-height: 100vh;
             width: 280px;
@@ -56,7 +54,6 @@
             color: #ffffff;
         }
 
-        /* Gaya Icon di Sidebar */
         .sidebar-icon {
             font-size: 1.1rem;
             width: 24px;
@@ -104,9 +101,22 @@
             white-space: nowrap;
         }
 
-        .submenu-link:hover {
+        .submenu-link:hover,
+        .submenu-link.active {
             background-color: #1e293b;
             color: #ffffff;
+        }
+
+        /* Penyesuaian tampilan Select2 agar serasi dengan Bootstrap 5 */
+        .select2-container .select2-selection--single {
+            height: 42px !important;
+            padding: 6px 12px !important;
+            border: 1px solid #dee2e6 !important;
+            border-radius: 0.375rem !important;
+        }
+
+        .select2-container--default .select2-selection--single .select2-selection__arrow {
+            height: 40px !important;
         }
 
         @media (min-width: 768px) {
@@ -148,134 +158,151 @@
 
 <body class="bg-light" style="overflow-x: hidden;">
 
+    @php
+        $isMasterOpen = request()->routeIs('students.*', 'class-rooms.*', 'violation-categories.*', 'guest_books.*');
+        $isLaporanOpen = request()->routeIs('absences.*', 'latenesses.*', 'violations.*', 'student_permits.*', 'reports.*', 'broadcast.*', 'teacher_attendances.index', 'walikelas.*');
+        $isPengaturanOpen = request()->routeIs('users.*', 'settings.*', 'activity-logs.*');
+    @endphp
+
     <div class="d-flex" id="wrapper">
 
         <div id="sidebar-overlay"></div>
 
         <!-- ================= SIDEBAR KIRI ================= -->
         <div class="shadow-lg border-end border-secondary flex-shrink-0" id="sidebar-wrapper">
-            <div
-                class="d-flex justify-content-between align-items-center px-4 py-4 border-bottom border-secondary mb-2">
-                <span class="text-white fw-bold fs-5 text-nowrap"><i
-                        class="bi bi-mortarboard-fill text-primary me-2"></i> SI PIKET</span>
-                <button class="btn btn-sm btn-outline-light d-md-none border-0" id="close-sidebar"><i
-                        class="bi bi-x-lg"></i></button>
+            <div class="d-flex justify-content-between align-items-center px-4 py-4 border-bottom border-secondary mb-2">
+                <span class="text-white fw-bold fs-5 text-truncate" title="{{ $globalAppName ?? 'SI PIKET' }}">
+                    <i class="bi bi-mortarboard-fill text-primary me-2"></i> {{ $globalAppName ?? 'SI PIKET' }}
+                </span>
+                <button class="btn btn-sm btn-outline-light d-md-none border-0" id="close-sidebar">
+                    <i class="bi bi-x-lg"></i>
+                </button>
             </div>
 
             <!-- Tombol Aksi Cepat (Khusus Mobile) -->
             @if (auth()->check())
                 <div class="px-3 pb-3 mb-2 d-md-none border-bottom border-secondary">
-                    <p class="text-secondary mb-2 ms-2"
-                        style="font-size: 0.75rem; font-weight: bold; letter-spacing: 1px;">AKSI CEPAT</p>
+                    <p class="text-secondary mb-2 ms-2" style="font-size: 0.75rem; font-weight: bold; letter-spacing: 1px;">AKSI CEPAT</p>
                     <div class="d-flex flex-column gap-2">
-                        <a href="{{ url('/absences/create') }}"
-                            class="btn btn-sm btn-success text-white fw-bold text-start shadow-sm"><i
-                                class="bi bi-check-circle me-1"></i> Input Absen</a>
-                        <a href="{{ url('/violations/create') }}"
-                            class="btn btn-sm btn-danger text-white fw-bold text-start shadow-sm"><i
-                                class="bi bi-exclamation-triangle me-1"></i> Catat Pelanggaran</a>
+                        <a href="{{ route('absences.create') }}" class="btn btn-sm btn-success text-white fw-bold text-start shadow-sm">
+                            <i class="bi bi-check-circle me-1"></i> Input Absen
+                        </a>
+                        <a href="{{ route('violations.create') }}" class="btn btn-sm btn-danger text-white fw-bold text-start shadow-sm">
+                            <i class="bi bi-exclamation-triangle me-1"></i> Catat Pelanggaran
+                        </a>
 
-                        @if (auth()->user()->role == 'admin' || auth()->user()->role == 'piket')
-                            <a href="{{ route('student_permits.create') }}"
-                                class="btn btn-sm btn-info text-white fw-bold text-start shadow-sm"><i
-                                    class="bi bi-door-open me-1"></i> Buat Izin Keluar</a>
-                            <a href="{{ url('/latenesses/create') }}"
-                                class="btn btn-sm btn-warning text-dark fw-bold text-start shadow-sm"><i
-                                    class="bi bi-clock-history me-1"></i> Catat Terlambat</a>
+                        @if (in_array(auth()->user()->role, ['admin', 'piket']))
+                            <a href="{{ route('student_permits.create') }}" class="btn btn-sm btn-info text-white fw-bold text-start shadow-sm">
+                                <i class="bi bi-door-open me-1"></i> Buat Izin Keluar
+                            </a>
+                            <a href="{{ route('latenesses.create') }}" class="btn btn-sm btn-warning text-dark fw-bold text-start shadow-sm">
+                                <i class="bi bi-clock-history me-1"></i> Catat Terlambat
+                            </a>
                         @endif
                     </div>
                 </div>
             @endif
 
             <div class="mt-1 pb-4">
-                <a href="{{ route('dashboard') }}"
-                    class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}">
+                <a href="{{ route('dashboard') }}" class="sidebar-link {{ request()->routeIs('dashboard') ? 'active' : '' }}">
                     <div><i class="bi bi-grid-1x2-fill sidebar-icon me-2"></i> Dashboard</div>
                 </a>
 
-                <a href="{{ route('teacher_attendances.create') }}" class="sidebar-link">
+                <a href="{{ route('teacher_attendances.create') }}" class="sidebar-link {{ request()->routeIs('teacher_attendances.create') ? 'active' : '' }}">
                     <div><i class="bi bi-person-bounding-box sidebar-icon me-2"></i> Absen Guru</div>
                 </a>
 
                 <!-- Menu Data Master (HANYA ADMIN & PIKET) -->
-                @if (auth()->check() && (auth()->user()->role == 'admin' || auth()->user()->role == 'piket'))
-                    <a class="sidebar-link" data-bs-toggle="collapse" href="#menuDataMaster" role="button"
-                        aria-expanded="false">
+                @if (auth()->check() && in_array(auth()->user()->role, ['admin', 'piket']))
+                    <a class="sidebar-link" data-bs-toggle="collapse" href="#menuDataMaster" role="button" aria-expanded="{{ $isMasterOpen ? 'true' : 'false' }}">
                         <div><i class="bi bi-database-fill sidebar-icon me-2"></i> Data Master</div>
                         <span class="dropdown-icon"><i class="bi bi-chevron-down"></i></span>
                     </a>
-                    <div class="collapse" id="menuDataMaster">
+                    <div class="collapse {{ $isMasterOpen ? 'show' : '' }}" id="menuDataMaster">
                         <div class="submenu-container">
-                            <a href="{{ url('/students') }}" class="submenu-link"><i class="bi bi-people me-2"></i> Data
-                                Siswa</a>
-                            @if (auth()->user()->role == 'admin')
-                                <a href="{{ url('/class-rooms') }}" class="submenu-link"><i
-                                        class="bi bi-building me-2"></i> Manajemen Kelas</a>
+                            <a href="{{ route('students.index') }}" class="submenu-link {{ request()->routeIs('students.*') ? 'active' : '' }}">
+                                <i class="bi bi-people me-2"></i> Data Siswa
+                            </a>
+                            @if (auth()->user()->role === 'admin')
+                                <a href="{{ route('class-rooms.index') }}" class="submenu-link {{ request()->routeIs('class-rooms.*') ? 'active' : '' }}">
+                                    <i class="bi bi-building me-2"></i> Manajemen Kelas
+                                </a>
+                                <a href="{{ route('violation-categories.index') }}" class="submenu-link {{ request()->routeIs('violation-categories.*') ? 'active' : '' }}">
+                                    <i class="bi bi-journal-check me-2"></i> Master Tata Tertib
+                                </a>
                             @endif
-                            <a href="{{ route('guest_books.index') }}" class="submenu-link"><i
-                                    class="bi bi-journal-text me-2"></i> Buku Tamu</a>
+                            <a href="{{ route('guest_books.index') }}" class="submenu-link {{ request()->routeIs('guest_books.*') ? 'active' : '' }}">
+                                <i class="bi bi-journal-text me-2"></i> Buku Tamu
+                            </a>
                         </div>
                     </div>
                 @endif
 
                 <!-- Menu Rekap & Laporan -->
-                <a class="sidebar-link" data-bs-toggle="collapse" href="#menuLaporan" role="button"
-                    aria-expanded="false">
+                <a class="sidebar-link" data-bs-toggle="collapse" href="#menuLaporan" role="button" aria-expanded="{{ $isLaporanOpen ? 'true' : 'false' }}">
                     <div><i class="bi bi-bar-chart-fill sidebar-icon me-2"></i> Rekap & Laporan</div>
                     <span class="dropdown-icon"><i class="bi bi-chevron-down"></i></span>
                 </a>
-                <div class="collapse" id="menuLaporan">
+                <div class="collapse {{ $isLaporanOpen ? 'show' : '' }}" id="menuLaporan">
                     <div class="submenu-container">
-                        <a href="{{ url('/absences') }}" class="submenu-link"><i
-                                class="bi bi-box-arrow-in-right me-2"></i> Data Absensi Masuk</a>
-
-                        @if (auth()->check() && (auth()->user()->role == 'admin' || auth()->user()->role == 'piket'))
-                            <a href="{{ route('student_permits.index') }}" class="submenu-link"><i
-                                    class="bi bi-door-closed me-2"></i> Riwayat Izin Keluar</a>
-                            <a href="{{ url('/reports') }}" class="submenu-link"><i
-                                    class="bi bi-file-earmark-pdf me-2"></i> Laporan Rekap</a>
-                            <a href="{{ url('/broadcast') }}" class="submenu-link text-success"><i
-                                    class="bi bi-whatsapp me-2"></i> Broadcast WA</a>
-                        @endif
-
-                        <a href="{{ route('teacher_attendances.index') }}" class="submenu-link">
-                            <i class="bi bi-person-lines-fill me-2"></i>
-                            {{ auth()->user()?->role == 'admin' ? 'Rekap Absen Guru' : 'Riwayat Absen Saya' }}
+                        <a href="{{ route('absences.index') }}" class="submenu-link {{ request()->routeIs('absences.*') ? 'active' : '' }}">
+                            <i class="bi bi-box-arrow-in-right me-2"></i> Data Absensi Siswa
+                        </a>
+                        <a href="{{ route('violations.index') }}" class="submenu-link {{ request()->routeIs('violations.*') ? 'active' : '' }}">
+                            <i class="bi bi-shield-exclamation me-2"></i> Data Pelanggaran
                         </a>
 
-                        @if (auth()->check())
-                            @php
-                                $waliKelas = \Illuminate\Support\Facades\DB::table('classes')
-                                    ->where('user_id', auth()->id())
-                                    ->first();
-                            @endphp
+                        @if (auth()->check() && in_array(auth()->user()->role, ['admin', 'piket']))
+                            <a href="{{ route('latenesses.index') }}" class="submenu-link {{ request()->routeIs('latenesses.*') ? 'active' : '' }}">
+                                <i class="bi bi-clock-history me-2"></i> Data Keterlambatan
+                            </a>
+                            <a href="{{ route('student_permits.index') }}" class="submenu-link {{ request()->routeIs('student_permits.*') ? 'active' : '' }}">
+                                <i class="bi bi-door-closed me-2"></i> Riwayat Izin Keluar
+                            </a>
+                            <a href="{{ route('reports.index') }}" class="submenu-link {{ request()->routeIs('reports.*') ? 'active' : '' }}">
+                                <i class="bi bi-file-earmark-pdf me-2"></i> Laporan Rekap
+                            </a>
+                            <a href="{{ route('broadcast.index') }}" class="submenu-link text-success {{ request()->routeIs('broadcast.*') ? 'active' : '' }}">
+                                <i class="bi bi-whatsapp me-2"></i> Broadcast WA
+                            </a>
+                        @endif
 
-                            @if ($waliKelas)
-                                <a href="{{ route('walikelas.index') }}" class="submenu-link text-info fw-bold">
-                                    <i class="bi bi-graph-up me-2"></i> Laporan Kelasku ({{ $waliKelas->name }})
-                                </a>
-                            @endif
+                        <a href="{{ route('teacher_attendances.index') }}" class="submenu-link {{ request()->routeIs('teacher_attendances.index') ? 'active' : '' }}">
+                            <i class="bi bi-person-lines-fill me-2"></i>
+                            {{ auth()->user()?->role === 'admin' ? 'Rekap Absen Guru' : 'Riwayat Absen Saya' }}
+                        </a>
+
+                        @if (!empty($waliKelasMenu))
+                            <a href="{{ route('walikelas.index') }}" class="submenu-link text-info fw-bold {{ request()->routeIs('walikelas.*') ? 'active' : '' }}">
+                                <i class="bi bi-graph-up me-2"></i> Laporan Kelasku ({{ $waliKelasMenu->name }})
+                            </a>
                         @endif
                     </div>
                 </div>
 
                 <!-- Menu Pengaturan Sistem (HANYA ADMIN) -->
-                @if (auth()->check() && auth()->user()->role == 'admin')
-                    <a class="sidebar-link" data-bs-toggle="collapse" href="#menuPengaturan" role="button"
-                        aria-expanded="false">
+                @if (auth()->check() && auth()->user()->role === 'admin')
+                    <a class="sidebar-link" data-bs-toggle="collapse" href="#menuPengaturan" role="button" aria-expanded="{{ $isPengaturanOpen ? 'true' : 'false' }}">
                         <div><i class="bi bi-gear-fill sidebar-icon me-2"></i> Pengaturan Sistem</div>
                         <span class="dropdown-icon"><i class="bi bi-chevron-down"></i></span>
                     </a>
-                    <div class="collapse" id="menuPengaturan">
+                    <div class="collapse {{ $isPengaturanOpen ? 'show' : '' }}" id="menuPengaturan">
                         <div class="submenu-container">
-                            <a href="{{ url('/users') }}" class="submenu-link"><i
-                                    class="bi bi-person-gear me-2"></i> Manajemen User</a>
-                            <a href="{{ route('settings.index') }}" class="submenu-link text-warning"><i
-                                    class="bi bi-geo-alt me-2"></i> Pengaturan GPS</a>
-                            <a href="{{ route('activity-logs.index') }}" class="submenu-link"><i
-                                    class="bi bi-shield-check me-2"></i> Log Aktivitas</a>
-                            <a href="{{ route('backup.database') }}" class="submenu-link text-success fw-bold"><i
-                                    class="bi bi-database-down me-2"></i> Backup Database</a>
+                            <a href="{{ route('users.index') }}" class="submenu-link {{ request()->routeIs('users.*') ? 'active' : '' }}">
+                                <i class="bi bi-person-gear me-2"></i> Manajemen User
+                            </a>
+                            <a href="{{ route('settings.index') }}" class="submenu-link text-warning {{ request()->routeIs('settings.*') ? 'active' : '' }}">
+                                <i class="bi bi-geo-alt me-2"></i> Pengaturan GPS
+                            </a>
+                            <a href="{{ route('activity-logs.index') }}" class="submenu-link {{ request()->routeIs('activity-logs.*') ? 'active' : '' }}">
+                                <i class="bi bi-shield-check me-2"></i> Log Aktivitas
+                            </a>
+                            <form action="{{ route('backup.database') }}" method="POST" class="m-0">
+                                @csrf
+                                <button type="submit" class="submenu-link text-success fw-bold w-100 border-0 bg-transparent text-start">
+                                    <i class="bi bi-database-down me-2"></i> Backup Database
+                                </button>
+                            </form>
                         </div>
                     </div>
                 @endif
@@ -285,36 +312,34 @@
         <!-- ================= END SIDEBAR ================= -->
 
         <!-- ================= AREA KONTEN UTAMA ================= -->
-        <div id="page-content-wrapper" class="flex-grow-1"
-            style="min-height: 100vh; overflow-x: hidden; width: 100%;">
+        <div id="page-content-wrapper" class="flex-grow-1" style="min-height: 100vh; overflow-x: hidden; width: 100%;">
 
             <!-- TOP NAVBAR -->
             <nav class="navbar navbar-expand-lg navbar-light bg-white shadow-sm px-3 py-2 mb-4 sticky-top">
                 <div class="d-flex align-items-center justify-content-between w-100">
 
-                    <button class="btn btn-light btn-sm px-3 shadow-sm border-0 text-primary" id="menu-toggle">
+                    <button class="btn btn-light btn-sm px-3 shadow-sm border-0 text-primary" id="menu-toggle" aria-label="Toggle Menu">
                         <i class="bi bi-list fs-5"></i>
                     </button>
 
-                    <!-- Tombol Aksi Cepat & Profil -->
+                    <!-- Tombol Aksi Cepat & Profil (Tampil di Tablet md & Desktop lg) -->
                     <div class="d-flex align-items-center gap-2 ms-auto ps-3 flex-wrap justify-content-end">
 
-                        <!-- Aksi Cepat Navbar -->
                         @if (auth()->check())
-                            <a href="{{ url('/absences/create') }}"
-                                class="btn btn-sm btn-success text-white fw-bold d-none d-lg-inline-block shadow-sm"><i
-                                    class="bi bi-check-circle me-1"></i> Input Absen</a>
-                            <a href="{{ url('/violations/create') }}"
-                                class="btn btn-sm btn-danger fw-bold text-white d-none d-lg-inline-block shadow-sm"><i
-                                    class="bi bi-exclamation-triangle me-1"></i> Pelanggaran</a>
+                            <a href="{{ route('absences.create') }}" class="btn btn-sm btn-success text-white fw-bold d-none d-md-inline-block shadow-sm">
+                                <i class="bi bi-check-circle me-1"></i> Input Absen
+                            </a>
+                            <a href="{{ route('violations.create') }}" class="btn btn-sm btn-danger fw-bold text-white d-none d-md-inline-block shadow-sm">
+                                <i class="bi bi-exclamation-triangle me-1"></i> Pelanggaran
+                            </a>
 
-                            @if (auth()->user()->role == 'admin' || auth()->user()->role == 'piket')
-                                <a href="{{ route('student_permits.create') }}"
-                                    class="btn btn-sm btn-info text-white fw-bold d-none d-lg-inline-block shadow-sm"><i
-                                        class="bi bi-door-open me-1"></i> Buat Izin</a>
-                                <a href="{{ url('/latenesses/create') }}"
-                                    class="btn btn-sm btn-warning fw-bold text-dark d-none d-lg-inline-block shadow-sm"><i
-                                        class="bi bi-clock-history me-1"></i> Keterlambatan</a>
+                            @if (in_array(auth()->user()->role, ['admin', 'piket']))
+                                <a href="{{ route('student_permits.create') }}" class="btn btn-sm btn-info text-white fw-bold d-none d-md-inline-block shadow-sm">
+                                    <i class="bi bi-door-open me-1"></i> Buat Izin
+                                </a>
+                                <a href="{{ route('latenesses.create') }}" class="btn btn-sm btn-warning fw-bold text-dark d-none d-md-inline-block shadow-sm">
+                                    <i class="bi bi-clock-history me-1"></i> Keterlambatan
+                                </a>
                             @endif
                         @endif
 
@@ -324,18 +349,15 @@
                                 <strong class="text-dark">{{ auth()->user()->name ?? 'Administrator' }}</strong>
                             </span>
 
-                            <!-- === TOMBOL PROFIL SAYA (BARU) === -->
-                            <a href="{{ route('profile.index') }}"
-                                class="btn btn-sm btn-outline-primary fw-bold shadow-sm">
-                                <i class="bi bi-person-circle me-1"></i> <span
-                                    class="d-none d-md-inline">Profil</span>
+                            <a href="{{ route('profile.index') }}" class="btn btn-sm btn-outline-primary fw-bold shadow-sm">
+                                <i class="bi bi-person-circle me-1"></i> <span class="d-none d-lg-inline">Profil</span>
                             </a>
 
                             <form action="{{ route('logout') }}" method="POST" class="m-0">
                                 @csrf
-                                <button type="submit" class="btn btn-sm btn-outline-danger fw-bold shadow-sm"><i
-                                        class="bi bi-box-arrow-right me-1"></i> <span
-                                        class="d-none d-md-inline">Logout</span></button>
+                                <button type="submit" class="btn btn-sm btn-outline-danger fw-bold shadow-sm">
+                                    <i class="bi bi-box-arrow-right me-1"></i> <span class="d-none d-lg-inline">Logout</span>
+                                </button>
                             </form>
                         </div>
                     </div>
@@ -344,6 +366,18 @@
 
             <!-- KONTEN HALAMAN -->
             <main class="container-fluid px-3 px-md-4 mb-5 pb-5">
+                @if ($errors->any())
+                    <div class="alert alert-danger alert-dismissible fade show border-0 shadow-sm mb-4" role="alert" style="border-radius: 12px;">
+                        <div class="fw-bold mb-1"><i class="bi bi-exclamation-triangle-fill me-1"></i> Periksa kembali isian formulir Anda:</div>
+                        <ul class="mb-0 ps-3 small">
+                            @foreach ($errors->all() as $error)
+                                <li>{{ $error }}</li>
+                            @endforeach
+                        </ul>
+                        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+                    </div>
+                @endif
+
                 @yield('content')
             </main>
 
@@ -392,9 +426,9 @@
                 Swal.fire({
                     icon: 'success',
                     title: 'Berhasil!',
-                    text: "{{ session('success') }}",
+                    text: @json(session('success')),
                     showConfirmButton: false,
-                    timer: 2000
+                    timer: 2200
                 });
             });
         </script>
@@ -405,7 +439,7 @@
                 Swal.fire({
                     icon: 'error',
                     title: 'Gagal!',
-                    text: "{!! session('error') !!}",
+                    text: @json(session('error')),
                     confirmButtonColor: '#d33',
                 });
             });

@@ -2,24 +2,40 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasAcademicYear;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Lateness extends Model
 {
-    use HasFactory;
+    use HasAcademicYear, HasFactory;
 
-    protected $guarded = ['id']; // Mengizinkan semua kolom diisi kecuali ID
+    protected $fillable = [
+        'student_id',
+        'time_in',
+        'date',
+        'reason',
+        'handled_by',
+        'academic_year',
+        'is_archived',
+    ];
 
-    // Relasi ke Siswa
+    protected function casts(): array
+    {
+        return [
+            'is_archived' => 'boolean',
+        ];
+    }
+
     public function student()
     {
         return $this->belongsTo(Student::class);
     }
 
-    // Relasi ke Guru Piket (User)
     public function handler()
     {
-        return $this->belongsTo(User::class, 'handled_by');
+        return $this->belongsTo(User::class, 'handled_by')->withDefault([
+            'name' => 'Petugas Nonaktif / Sistem',
+        ]);
     }
 }

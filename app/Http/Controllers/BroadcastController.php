@@ -2,56 +2,49 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Http\Request;
+use App\Models\Absence;
+use App\Models\ClassRoom;
 use Carbon\Carbon;
-use App\Models\ClassRoom; 
-use App\Models\Absence; 
-use App\Models\Student; 
 
 class BroadcastController extends Controller
 {
     public function index()
     {
-        // 1. Atur waktu
-        \Carbon\Carbon::setLocale('id');
-        $hari = \Carbon\Carbon::now()->translatedFormat('l'); 
-        $tanggal = \Carbon\Carbon::now()->translatedFormat('d F Y'); 
-        $today = date('Y-m-d'); 
+        Carbon::setLocale('id');
+        $hari = Carbon::now()->translatedFormat('l');
+        $tanggal = Carbon::now()->translatedFormat('d F Y');
+        $today = Carbon::today()->format('Y-m-d');
 
-        // 2. Ambil data master Kelas
-        $classes = \App\Models\ClassRoom::orderBy('name', 'asc')->get();
-
-        // 3. Ambil absen HARI INI dan LANGSUNG bawa data siswanya
-        $absencesToday = \App\Models\Absence::with('student')
-            ->whereDate('date', $today)
-            ->orWhereDate('created_at', $today)
+        $classes = ClassRoom::orderByRaw("CASE level WHEN 'X' THEN 1 WHEN 'XI' THEN 2 WHEN 'XII' THEN 3 ELSE 4 END")
+            ->orderBy('name', 'asc')
             ->get();
 
-        // 4. Rangkai teks
-        $text = "Selamat Pagi bp/ibu yang mengajar di kelas. Mohon info absensi siswa pada hari $hari, tanggal $tanggal Jam 1- 4.\n\n";
-        
+        // Hanya tarik ketidakhadiran yang tanggal absensinya tepat HARI INI dan siswa aktif (bukan alumni)
+        $absencesToday = Absence::activeYear()
+            ->with('student')
+            ->whereDate('date', $today)
+            ->whereHas('student', fn ($q) => $q->where('is_alumni', false))
+            ->get()
+            ->groupBy(fn ($a) => $a->student?->class_id);
+
+        $text = "Selamat Pagi bp/ibu yang mengajar di kelas. Mohon info absensi siswa pada hari {$hari}, tanggal {$tanggal} Jam 1- 4.\n\n";
+
         foreach ($classes as $kelas) {
-            $text .= "Kelas " . $kelas->name . "  : ";
-            
-            $daftarSiswaAbsen = []; 
+            $text .= 'Kelas ' . $kelas->name . '  : ';
+            $classAbsences = $absencesToday->get($kelas->id, collect());
 
-            // Putar data absen, cari yang ID kelas siswanya COCOK
-            foreach ($absencesToday as $absen) {
-                if ($absen->student && $absen->student->class_id == $kelas->id) {
-                    $keterangan = $absen->status ?? 'Tidak Masuk'; 
-                    $daftarSiswaAbsen[] = $absen->student->name . " (" . $keterangan . ")";
-                }
-            }
+            if ($classAbsences->isNotEmpty()) {
+                $daftarSiswaAbsen = $classAbsences->map(function ($absen) {
+                    $keterangan = $absen->status ?? 'Tidak Masuk';
+                    return $absen->student->name . ' (' . $keterangan . ')';
+                })->all();
 
-            // Gabungkan nama siswa jadi satu baris
-            if (count($daftarSiswaAbsen) > 0) {
                 $text .= implode(', ', $daftarSiswaAbsen) . "\n";
             } else {
-                // LOGIKA NIHIL DITAMBAHKAN DI SINI
-                $text .= "Nihil\n"; 
+                $text .= "Nihil\n";
             }
         }
-        
+
         $text .= "\nAtas perhatiannya sy ucapkan trimakasih.";
 
         return view('broadcast.index', compact('text'));

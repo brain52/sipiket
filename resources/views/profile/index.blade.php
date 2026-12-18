@@ -2,7 +2,6 @@
 
 @section('content')
 
-<!-- === CSS KHUSUS ENTERPRISE UI === -->
 <style>
     .modern-card {
         border-radius: 15px;
@@ -35,24 +34,14 @@
 </style>
 
 <div class="container-fluid pt-3 mb-5">
-    
-    <!-- HEADER -->
+
     <div class="mb-4">
         <h4 class="fw-bold text-dark mb-1"><i class="bi bi-person-badge-fill text-primary me-2"></i> Profil Pengguna</h4>
         <p class="text-muted mb-0 small">Lihat informasi akun dan kelola keamanan kata sandi Anda.</p>
     </div>
 
-    <!-- NOTIFIKASI SUKSES & ERROR -->
-    @if(session('success'))
-        <div class="alert alert-success alert-dismissible fade show border-0 shadow-sm" role="alert" style="border-radius: 10px;">
-            <i class="bi bi-check-circle-fill me-2"></i> {{ session('success') }}
-            <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
-        </div>
-    @endif
-
     <div class="row gy-4 align-items-stretch">
-        
-        <!-- BAGIAN KIRI: INFO PROFIL -->
+
         <div class="col-lg-4">
             <div class="card modern-card shadow-sm h-100">
                 <div class="card-body p-4 text-center">
@@ -61,11 +50,11 @@
                     </div>
                     <h5 class="fw-bold text-dark mb-0">{{ auth()->user()->name }}</h5>
                     <p class="text-muted small mb-3">{{ auth()->user()->email }}</p>
-                    
+
                     <div>
-                        @if(auth()->user()->role == 'admin')
+                        @if(auth()->user()->role === 'admin')
                             <span class="badge bg-danger px-4 py-2 rounded-pill shadow-sm"><i class="bi bi-shield-lock-fill me-1"></i> Administrator IT</span>
-                        @elseif(auth()->user()->role == 'piket')
+                        @elseif(auth()->user()->role === 'piket')
                             <span class="badge bg-primary px-4 py-2 rounded-pill shadow-sm"><i class="bi bi-person-badge-fill me-1"></i> Guru Piket</span>
                         @else
                             <span class="badge bg-success px-4 py-2 rounded-pill shadow-sm"><i class="bi bi-book-fill me-1"></i> Guru</span>
@@ -73,19 +62,18 @@
                     </div>
 
                     <hr class="my-4 text-muted">
-                    
+
                     <div class="text-start">
                         <p class="text-muted small fw-bold mb-1">Status Akun</p>
                         <p class="text-success fw-bold"><i class="bi bi-check-circle-fill me-1"></i> Aktif</p>
-                        
+
                         <p class="text-muted small fw-bold mb-1 mt-3">Bergabung Sejak</p>
-                        <p class="text-dark fw-medium"><i class="bi bi-calendar-check me-1 text-muted"></i> {{ auth()->user()->created_at->format('d F Y') }}</p>
+                        <p class="text-dark fw-medium"><i class="bi bi-calendar-check me-1 text-muted"></i> {{ auth()->user()->created_at?->format('d F Y') ?? '-' }}</p>
                     </div>
                 </div>
             </div>
         </div>
 
-        <!-- BAGIAN KANAN: FORM GANTI PASSWORD -->
         <div class="col-lg-8">
             <div class="card modern-card shadow-sm h-100">
                 <div class="card-header">
@@ -111,7 +99,7 @@
                             <label class="form-label fw-bold small text-secondary">Password Baru</label>
                             <div class="input-group">
                                 <span class="input-group-text bg-white text-primary border-end-0"><i class="bi bi-lock-fill"></i></span>
-                                <input type="password" name="password" class="form-control border-start-0 @error('password') is-invalid @enderror" placeholder="Minimal 8 karakter" required>
+                                <input type="password" name="password" class="form-control border-start-0 @error('password') is-invalid @enderror" minlength="8" placeholder="Minimal 8 karakter" required>
                                 @error('password')
                                     <div class="invalid-feedback">{{ $message }}</div>
                                 @enderror
@@ -122,7 +110,7 @@
                             <label class="form-label fw-bold small text-secondary">Konfirmasi Password Baru</label>
                             <div class="input-group">
                                 <span class="input-group-text bg-white text-primary border-end-0"><i class="bi bi-check-circle-fill"></i></span>
-                                <input type="password" name="password_confirmation" class="form-control border-start-0" placeholder="Ketik ulang password baru" required>
+                                <input type="password" name="password_confirmation" class="form-control border-start-0" minlength="8" placeholder="Ketik ulang password baru" required>
                             </div>
                         </div>
 

@@ -2,47 +2,64 @@
 
 namespace Database\Seeders;
 
-use Illuminate\Database\Seeder;
-use App\Models\User;
 use App\Models\ClassRoom;
 use App\Models\Student;
-use Spatie\Permission\Models\Role;
+use App\Models\User;
+use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // 1. Buat Hak Akses (Role)
-        $adminRole = Role::create(['name' => 'Admin']);
-        $piketRole = Role::create(['name' => 'Guru Piket']);
+        // 1. Buat Akun Default Admin
+        User::updateOrCreate(
+            ['email' => 'admin@school.sch.id'],
+            [
+                'name' => 'Administrator IT',
+                'password' => Hash::make('password123'),
+                'role' => 'admin',
+            ]
+        );
 
-        // 2. Buat Akun Default Admin
-        $admin = User::create([
-            'name' => 'Administrator IT',
-            'email' => 'admin@school.sch.id',
-            'password' => Hash::make('password123'),
-        ]);
-        $admin->assignRole($adminRole);
+        // 2. Buat Akun Default Guru Piket
+        User::updateOrCreate(
+            ['email' => 'piket@school.sch.id'],
+            [
+                'name' => 'Budi Santoso, S.Pd',
+                'password' => Hash::make('password123'),
+                'role' => 'piket',
+            ]
+        );
 
-        // 3. Buat Akun Default Guru Piket
-        $guruPiket = User::create([
-            'name' => 'Budi Santoso, S.Pd',
-            'email' => 'piket@school.sch.id',
-            'password' => Hash::make('password123'),
-        ]);
-        $guruPiket->assignRole($piketRole);
+        // 3. Buat Akun Default Guru / Wali Kelas
+        $guru = User::updateOrCreate(
+            ['email' => 'guru@school.sch.id'],
+            [
+                'name' => 'Siti Rahmawati, S.Pd',
+                'password' => Hash::make('password123'),
+                'role' => 'guru',
+            ]
+        );
 
-        // 4. Buat 1 Data Kelas Dummy
-        $kelas = ClassRoom::create([
-            'name' => 'XII RPL 1',
-            'major' => 'Rekayasa Perangkat Lunak',
-            'level' => 'XII'
-        ]);
+        // 4. Buat Data Kelas Contoh
+        $kelas = ClassRoom::updateOrCreate(
+            ['name' => 'XII RPL 1'],
+            [
+                'major' => 'Rekayasa Perangkat Lunak',
+                'level' => 'XII',
+                'user_id' => $guru->id,
+            ]
+        );
 
-        // 5. Buat 2 Data Siswa Dummy
-        Student::create(['nis' => '222310101', 'name' => 'Ahmad Fauzi', 'gender' => 'L', 'class_id' => $kelas->id]);
-        Student::create(['nis' => '222310102', 'name' => 'Siti Aminah', 'gender' => 'P', 'class_id' => $kelas->id]);
-        Student::factory(100)->create();
+        // 5. Buat Data Siswa Contoh
+        Student::updateOrCreate(
+            ['nis' => '222310101'],
+            ['name' => 'Ahmad Fauzi', 'gender' => 'L', 'class_id' => $kelas->id, 'is_alumni' => false]
+        );
+        Student::updateOrCreate(
+            ['nis' => '222310102'],
+            ['name' => 'Siti Aminah', 'gender' => 'P', 'class_id' => $kelas->id, 'is_alumni' => false]
+        );
     }
 }
